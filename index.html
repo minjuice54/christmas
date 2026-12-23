@@ -149,7 +149,7 @@ class FireDB{
   async signStudent(){if(!this.auth.currentUser)await this.U.signInAnonymously(this.auth)}
   async fresh(){await this.U.signOut(this.auth);await this.U.signInAnonymously(this.auth)}
   renew(){return this.auth.currentUser?.getIdToken(true)}
-  async signTeacher(pw){if(pw)await this.U.signInWithEmailAndPassword(this.auth,TEACHER_MAIL,pw);return this.auth.currentUser?.email===TEACHER_MAIL}
+  async signTeacher(pw){if(pw)await this.U.signInWithEmailAndPassword(this.auth,TEACHER_MAIL,pw);else if(this.auth.currentUser)try{await this.renew()}catch(e){console.warn(e.code)}return this.auth.currentUser?.email===TEACHER_MAIL}
   now(){return Date.now()+this.off}
 }
 /* 네트워크가 끊기면 update가 끝없이 기다리므로 시간 제한 */
@@ -405,7 +405,7 @@ function assignFirst(d){const ns=Object.keys(d.students||{}),as={...(d.assign||{
   const recv=n=>Object.keys(d.gifts?.[n]||{}).length+Object.values(as).filter(v=>String(v)===n).length;
   for(const z of un){const x=ns.find(n=>as[n]&&String(as[n])!==z&&!d.sent?.[n]&&d.status?.[n]!=='draw');if(x&&!recv(z)){as[z]=up[z]=as[x];as[x]=up[x]=z}else{as[z]=up[z]=ns.filter(n=>n!==z).sort((a,b)=>recv(a)-recv(b))[0]}}return up}
 const PH=[['sock','1. 양말 꾸미기','양말을 그려 벽에 걸어요',8],['gift','2. 그림 선물하기','친구 양말에 그림을 넣어요',14],['hold','3. 마감·확인','새 선물을 막고 그림을 살펴봐요',2],['open','4. 양말 털기','학생이 자기 선물을 열어요',6]];
-async function teacher(){T.on=true;if(!await db.signTeacher()){const pw=el('input',{type:'password','aria-label':'비밀번호',placeholder:'비밀번호'}),err=el('p',{class:'err',role:'alert'}),b=el('button',{class:'btn',style:'width:100%',onclick:async()=>{b.disabled=true;try{await db.signTeacher(pw.value);desk()}catch(e){err.textContent=/network/.test(e.code)?'인터넷 연결을 확인해 주세요.':'비밀번호가 맞지 않아요. 여러 번 틀렸다면 잠시 뒤에 다시 해 주세요.'}b.disabled=false}},'들어가기');pw.onkeydown=e=>e.key==='Enter'&&b.click();
+async function teacher(note=''){T.on=true;if(!await db.signTeacher()){const pw=el('input',{type:'password','aria-label':'비밀번호',placeholder:'비밀번호'}),err=el('p',{class:'err',role:'alert'},note),b=el('button',{class:'btn',style:'width:100%',onclick:async()=>{if(!pw.value)return err.textContent='비밀번호를 넣어 주세요. (Firebase에서 선생님 계정을 만들 때 정한 비밀번호)';b.disabled=true;try{if(await db.signTeacher(pw.value))desk();else err.textContent='로그인되지 않았어요. 다시 눌러 주세요.'}catch(e){err.textContent=/network/.test(e.code)?'인터넷 연결을 확인해 주세요.':'비밀번호가 맞지 않아요. 여러 번 틀렸다면 잠시 뒤에 다시 해 주세요.'}b.disabled=false}},'들어가기');pw.onkeydown=e=>e.key==='Enter'&&b.click();
     return screen(el('main',{class:'center'},el('div',{class:'card',style:'max-width:420px'},el('h1',{},'선생님 화면'),el('p',{},'Firebase에서 만든 선생님 계정의 비밀번호를 넣어 주세요.'),pw,err,b)))}desk()}
 function desk(){const c=T.c;T.d={};const run=m=>save(m).catch(()=>toast('저장되지 않았어요. 연결을 확인하고 다시 눌러 주세요.'));
   const cls=el('div',{class:'classes',style:'width:300px'},CFG.classes.map(k=>el('button',{class:k===c?'on':'',onclick:()=>{T.c=k;desk()}},k+'반')));
@@ -416,7 +416,7 @@ function desk(){const c=T.c;T.d={};const run=m=>save(m).catch(()=>toast('저장�
   let q=0,busy=false;const paint=()=>{if(q)return;q=setTimeout(()=>{q=0;show()},120)};
   /* 거절되면 로그인 정보를 새로 받아 두 번 더 시도하고, 그래도 안 되면 어디서 막혔는지 알려 준다 */
   const KEYS=['meta','students','socks','status','assign','sent','gifts'],denied=new Set;let live=true;later(()=>live=false);
-  const watch=(k,n)=>{if(!live)return;later(db.on(`${k}/${c}`,v=>{T.d[k]=v||{};if(k==='meta')T.ends=v?.ends||0;paint()},async()=>{if(n<2){try{await db.renew?.()}catch{}return setTimeout(()=>watch(k,n+1),1200)}
+  const watch=(k,n)=>{if(!live)return;later(db.on(`${k}/${c}`,v=>{T.d[k]=v||{};if(k==='meta')T.ends=v?.ends||0;paint()},async()=>{if(n<2){try{await db.renew?.()}catch{}if(!live)return;if(db.auth&&!db.auth.currentUser){live=false;return teacher('로그인이 풀렸어요. 비밀번호를 다시 넣어 주세요.')}return setTimeout(()=>watch(k,n+1),1200)}
     denied.add(k);setTimeout(()=>{if(!live)return;const all=denied.has('meta');trouble(all?'데이터베이스 규칙이 아직 적용되지 않았어요':'선생님 계정이 규칙과 맞지 않아요',(all?'Firebase의 이 프로젝트('+(CFG.firebaseConfig.projectId||'')+') → Realtime Database → 규칙 탭을 새로고침해서, teacher@santa.class가 들어 있는 긴 규칙이 그대로 있는지 확인해 주세요.':'규칙 안의 이메일과 로그인한 이메일이 같은지 확인해 주세요.')+` [로그인: ${db.auth?.currentUser?.email||'없음'} / 막힌 곳: ${[...denied].join(', ')}]`)},600)}))};
   KEYS.forEach(k=>watch(k,0));later(()=>clearTimeout(q));
   let told=false;function trouble(a,b){if(told)return;told=true;info.replaceChildren(el('div',{class:'warn'},el('p',{},a),el('p',{style:'font-weight:400;color:var(--ink)'},b)))}
