@@ -9,6 +9,6 @@ window.SANTA_CONFIG = {
     appId: "1:123230360366:web:59e55ea21c5c9d356e60bf"
   },
   grade: 2,
-  classes: [3, 4, 5],
+  classes: [3, 4, 5, 6, 7],
   seats: 28            // 번호 버튼 개수 (가장 큰 번호보다 크거나 같게)
 };
