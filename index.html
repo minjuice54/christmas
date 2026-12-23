@@ -145,7 +145,7 @@ class FireDB{
     D.onValue(D.ref(s.db,'.info/serverTimeOffset'),x=>s.off=x.val()||0);await s.auth.authStateReady();return s}
   get uid(){return this.auth.currentUser?.uid}
   update(m){return this.D.update(this.D.ref(this.db),m)}
-  on(p,f){return this.D.onValue(this.D.ref(this.db,p),s=>f(s.val()),e=>console.warn(p,e.code))}
+  on(p,f,bad){return this.D.onValue(this.D.ref(this.db,p),s=>f(s.val()),e=>{console.warn(p,e.code);bad?.(e)})}
   async signStudent(){if(!this.auth.currentUser)await this.U.signInAnonymously(this.auth)}
   async fresh(){await this.U.signOut(this.auth);await this.U.signInAnonymously(this.auth)}
   async signTeacher(pw){if(pw)await this.U.signInWithEmailAndPassword(this.auth,TEACHER_MAIL,pw);return this.auth.currentUser?.email===TEACHER_MAIL}
@@ -301,7 +301,7 @@ function enter(){
   const name=el('input',{type:'text',maxLength:10,placeholder:'이름을 입력하세요',autocomplete:'off','aria-label':'이름'});
   const id=n=>`${CFG.grade}${c}${String(n).padStart(2,'0')}`;
   const draw=()=>{nums.replaceChildren(...Array.from({length:CFG.seats},(_,i)=>{const n=i+1,s=taken[id(n)],mine=s?.uid===db.uid;return el('button',{class:n===num?'on':'',disabled:!!s?.uid&&!mine,onclick:()=>{num=n;if(s?.name&&!name.value)name.value=s.name;draw()}},n)}))};
-  const cls=el('div',{class:'classes'});const pickC=k=>{c=k;num=0;[...cls.children].forEach((b,i)=>b.classList.toggle('on',CFG.classes[i]===k));nb.hidden=false;un?.();un=db.on('students/'+k,v=>{taken=v||{};draw()})};
+  const cls=el('div',{class:'classes'});const pickC=k=>{c=k;num=0;[...cls.children].forEach((b,i)=>b.classList.toggle('on',CFG.classes[i]===k));nb.hidden=false;un?.();un=db.on('students/'+k,v=>{taken=v||{};draw()},()=>err.textContent='아직 준비 중입니다. 선생님께 말씀드리세요. (Firebase 규칙 확인)')};
   CFG.classes.forEach(k=>cls.append(el('button',{onclick:()=>pickC(k)},`${CFG.grade}학년 ${k}반`)));
   const go=el('button',{class:'btn',style:'width:100%;margin-top:14px',onclick:async()=>{const v=name.value.trim();if(!c)return err.textContent='반을 고르세요.';if(!num)return err.textContent='번호를 고르세요.';if(!v)return err.textContent='이름을 입력하세요.';
     go.disabled=true;err.textContent='';try{const n=id(num);await save({[`students/${c}/${n}`]:{name:v,uid:db.uid}});store.set('me',JSON.stringify({c,n,uid:db.uid}));store.set('class',c);start({c,n})}catch(e){err.textContent=/permission/i.test(e.code||e.message)?'이미 다른 학생이 들어온 번호입니다. 선생님께 말씀드리세요.':'연결되지 않았습니다. 잠시 후 다시 눌러 주세요.'}go.disabled=false}},'들어가기');
@@ -413,7 +413,9 @@ function desk(){const c=T.c;T.d={};const run=m=>save(m).catch(()=>toast('저장�
   screen(top('선생님 화면','',cls,el('button',{class:'btn plain',onclick:board},'벽 크게 보기'),el('button',{class:'btn plain small',onclick:()=>add(1)},'+1분'),timerEl(),DEMO&&el('button',{class:'btn plain small',onclick:()=>{T.on=false;S.me?start(S.me):enter()}},'학생 화면')),
    el('main',{class:'teach'},steps,info,el('h2',{},'학생'),table,gh,gal,el('h2',{},'정리'),twice(el('button',{class:'btn plain'},`${c}반 자료 모두 지우기`),'정말 지울까요? 되돌릴 수 없어요',()=>run(Object.fromEntries(['meta','students','socks','status','assign','sent','gifts'].map(k=>[`${k}/${c}`,null])).valueOf()).then(()=>toast(`${c}반 자료를 지웠어요.`)))));
   let q=0,busy=false;const paint=()=>{if(q)return;q=setTimeout(()=>{q=0;show()},120)};
-  for(const k of['meta','students','socks','status','assign','sent','gifts'])later(db.on(`${k}/${c}`,v=>{T.d[k]=v||{};if(k==='meta')T.ends=v?.ends||0;paint()}));later(()=>clearTimeout(q));
+  for(const k of['meta','students','socks','status','assign','sent','gifts'])later(db.on(`${k}/${c}`,v=>{T.d[k]=v||{};if(k==='meta')T.ends=v?.ends||0;paint()},()=>trouble('데이터베이스가 읽기를 거절했어요','Firebase → Realtime Database → 규칙 탭의 내용을 모두 지우고, database.rules.json 전체를 붙여 넣은 뒤 [게시]를 눌러 주세요. 그다음 이 화면을 새로고침해 주세요.')));later(()=>clearTimeout(q));
+  let told=false;function trouble(a,b){if(told)return;told=true;info.replaceChildren(el('div',{class:'warn'},el('p',{},a),el('p',{style:'font-weight:400;color:var(--ink)'},b)))}
+  const slow=setTimeout(()=>T.d.meta||trouble('데이터베이스에 연결되지 않았어요','config.js의 databaseURL이 Firebase → Realtime Database → 데이터 탭 위쪽에 보이는 주소와 똑같은지 확인해 주세요. 지금 값: '+CFG.firebaseConfig.databaseURL),8000);later(()=>clearTimeout(slow));
   const go=(p,min)=>run({[`meta/${c}`]:{phase:p,ends:db.now()+min*6e4}});
   async function show(){const d=T.d;if(!d.students||!d.meta||!d.gifts||!d.assign||!d.sent||!d.status||!d.socks)return;const ph=d.meta.phase||'sock',ns=Object.keys(d.students).sort(),recv=n=>Object.keys(d.gifts[n]||{}).length;
     if(ph==='gift'&&!busy){const up=assignFirst(d);if(Object.keys(up).length){busy=true;await run(Object.fromEntries(Object.entries(up).map(([k,v])=>[`assign/${c}/${k}`,v])));busy=false}}
