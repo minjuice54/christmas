@@ -58,7 +58,7 @@ input[type=text],input[type=password]{width:100%;min-height:48px;padding:8px 14p
 .wall{flex:1;position:relative;min-height:0;overflow:hidden}
 .wall>canvas.rail{position:absolute;inset:0;pointer-events:none}
 .hang{position:absolute;display:flex;flex-direction:column;align-items:center;padding:0}
-.hang canvas{display:block;transform-origin:33% 1%;transition:transform .35s;filter:drop-shadow(3px 6px 4px rgba(70,35,15,.32))}
+.hang canvas{display:block;transform-origin:33% 1%;transition:transform .35s}
 .hang:nth-child(3n) canvas{transform:rotate(3deg)}.hang:nth-child(3n+1) canvas{transform:rotate(-2deg)}
 button.hang:hover canvas{transform:rotate(7deg)}
 .tag{background:var(--paper);border-radius:4px;padding:1px 9px;font-size:14px;font-weight:700;box-shadow:0 1px 3px rgba(70,35,15,.35);white-space:nowrap;margin-top:-3px;position:relative}
@@ -187,7 +187,7 @@ function compose(ctx,w,s,paint){s={...SOCK0,...s};const k=w/SW;ctx.save();ctx.se
   ctx.drawImage(texture(s.tex==='knit'?'knit':'velvet'),0,0,SW,SH);ctx.drawImage(shade(),0,0,SW,SH);ctx.drawImage(cuffArt(s.cuff==='fur'?'fur':'rib',CUFFC[s.cuffC]?s.cuffC:'cream'),0,0,SW,SH);ctx.restore()}
 const paints=new Map;
 const paintOf=async s=>{if(!s?.paint)return null;if(!paints.has(s.paint))paints.set(s.paint,loadImg(s.paint));return paints.get(s.paint)};
-async function sockCanvas(s,w,c=cv(1,1)){const p=await paintOf(s),d=Math.min(devicePixelRatio||1,2);c.width=w*d;c.height=w*d*SH/SW;c.style.width=w+'px';c.style.height=w*SH/SW+'px';compose(c.getContext('2d'),w*d,s,p);return c}
+async function sockCanvas(s,w,c=cv(1,1),shadow=false){const p=await paintOf(s),d=Math.min(devicePixelRatio||1,2);c.width=w*d;c.height=w*d*SH/SW;c.style.width=w+'px';c.style.height=w*SH/SW+'px';if(shadow){const t=cv(c.width,c.height);compose(t.getContext('2d'),w*d,s,p);const x=c.getContext('2d');x.shadowColor='rgba(70,35,15,.38)';x.shadowBlur=5*d;x.shadowOffsetX=2*d;x.shadowOffsetY=4*d;x.drawImage(t,0,0)}else compose(c.getContext('2d'),w*d,s,p);return c}
 
 /* ───────── 방 그림 ───────── */
 function bricks(x,w,h,seed=1){const r=rng(seed);x.fillStyle='#cdbfae';x.fillRect(0,0,w,h);const bh=44,bw=118;
@@ -261,6 +261,7 @@ class Painter{
   empty(){const d=this.x.getImageData(0,0,this.w,this.h).data;for(let i=3;i<d.length;i+=4)if(d[i]>20)return false;return true}
   out(w,h,bg){const c=cv(w,h),x=c.getContext('2d');if(bg){x.fillStyle=bg;x.fillRect(0,0,w,h)}x.imageSmoothingQuality='high';x.drawImage(this.c,0,0,w,h);for(const q of[.88,.7,.5]){const u=c.toDataURL('image/webp',q);if(u.length<180000)return u}const s=cv(w*.6|0,h*.6|0);s.getContext('2d').drawImage(c,0,0,s.width,s.height);return s.toDataURL('image/webp',.6)}
 }
+const drafts=(p,w,h,put)=>{let t=0,off=false;later(()=>{off=true;clearTimeout(t)});p.changed=()=>{clearTimeout(t);t=setTimeout(()=>{if(p.id!=null)return p.changed();const c=cv(w,h);c.getContext('2d').drawImage(p.c,0,0,w,h);c.toBlob(b=>{if(!b||off)return;const f=new FileReader;f.onload=()=>off||put(f.result);f.readAsDataURL(b)},'image/webp',.8)},1500)};return()=>{off=true;clearTimeout(t)}};
 let activeP=null;
 addEventListener('keydown',e=>{if(!activeP||!(e.ctrlKey||e.metaKey)||e.target.tagName==='INPUT')return;const k=e.key.toLowerCase();if(k==='z'){e.preventDefault();e.shiftKey?activeP.redo():activeP.undo()}if(k==='y'){e.preventDefault();activeP.redo()}});
 const pressed=(box,b)=>{for(const k of box.querySelectorAll('button')){const on=k===b;k.setAttribute('aria-pressed',on);k.classList.toggle('on',on&&!k.dataset.sw)}};
@@ -276,16 +277,19 @@ const twice=(b,msg,f)=>{let t=0;const o=b.textContent;b.onclick=()=>{if(Date.now
 
 /* ───────── 벽 ───────── */
 class Wall{
-  constructor(box,{click,mode}){this.box=box;this.click=click;this.mode=mode;this.items=new Map;this.rail=el('canvas',{class:'rail'});box.append(this.rail);this.ro=new ResizeObserver(()=>this.layout());this.ro.observe(box)}
-  set(students,socks){this.students=students||{};this.socks=socks||{};for(const[n,i]of this.items)if(!this.students[n]){i.e.remove();this.items.delete(n)}
+  constructor(box,{click,mode}){this.box=box;this.click=click;this.mode=mode;this.items=new Map;this.jobs=new Map;this.rail=el('canvas',{class:'rail'});box.append(this.rail);this.ro=new ResizeObserver(()=>this.soon());this.ro.observe(box)}
+  soon(){this.t??=setTimeout(()=>{this.t=null;if(!this.dead)this.sync()},this.items.size?220:0)}
+  set(students,socks){this.students=students||{};this.socks=socks||{};this.soon()}
+  work(){if(this.busy||this.dead)return;const j=this.jobs.entries().next().value;if(!j)return;this.busy=true;this.jobs.delete(j[0]);requestAnimationFrame(async()=>{try{await j[1]()}finally{this.busy=false;this.work()}})}
+  sync(){for(const[n,i]of this.items)if(!this.students[n]){i.e.remove();this.items.delete(n)}
     for(const n of Object.keys(this.students))if(!this.items.has(n)){const c=el('canvas'),g=el('span',{class:'tag'}),e=el(this.click?'button':'div',{class:'hang'},c,g);if(this.click)e.onclick=()=>this.click(n);this.box.append(e);this.items.set(n,{e,c,g})}
     this.layout()}
-  layout(){const W=this.box.clientWidth,H=this.box.clientHeight,ns=[...this.items.keys()].sort();const[x]=fit(this.rail);if(!ns.length||!W)return;
+  layout(){const W=this.box.clientWidth,H=this.box.clientHeight,ns=[...this.items.keys()].sort();if(!ns.length||!W)return;
     let best={h:0};for(let r=1;r<=5;r++){const cols=Math.ceil(ns.length/r),h=Math.min(H/r-58,(W-30)/cols*.94*SH/SW,420);if(h>best.h)best={h,r,cols}}
-    if(best.h<=0)return;const{h,r,cols}=best,w=h*SW/SH|0,rh=H/r,cw=(W-30)/cols;for(let i=0;i<r;i++){const y=rh*i+15;wood(x,0,y,W,8);x.fillStyle='rgba(60,30,10,.18)';x.fillRect(0,y+8,W,5);garland(x,0,W,y,.72)}
+    if(best.h<=0)return;const{h,r,cols}=best,w=h*SW/SH|0,rh=H/r,cw=(W-30)/cols,rk=[W,H,r].join();if(this.rk!==rk){this.rk=rk;const[x]=fit(this.rail);for(let i=0;i<r;i++){const y=rh*i+15;wood(x,0,y,W,8);x.fillStyle='rgba(60,30,10,.18)';x.fillRect(0,y+8,W,5);garland(x,0,W,y,.72)}}
     ns.forEach((n,i)=>{const it=this.items.get(n),row=i/cols|0,inRow=row===r-1?ns.length-cols*(r-1):cols,x0=(W-inRow*cw)/2;it.e.style.left=x0+(i-row*cols)*cw+'px';it.e.style.top=rh*row+18+'px';it.e.style.width=cw+'px';
-      it.g.textContent=this.students[n].name||n;const m=this.mode?.(n)||'';it.e.className='hang '+m;const s=this.socks[n],key=w+'|'+(s?.at||0)+(s?.paint?.length||0);if(it.key!==key){it.key=key;sockCanvas(s,w,it.c)}})}
-  stop(){this.ro.disconnect()}
+      it.g.textContent=this.students[n].name||n;const m=this.mode?.(n)||'';if(it.m!==m){it.m=m;it.e.className='hang '+m}const s=this.socks[n],key=w+'|'+(s?.at||0)+(s?.paint?.length||0);if(it.key!==key){it.key=key;it.c.style.width=w+'px';it.c.style.height=w*SH/SW+'px';this.jobs.set(n,()=>sockCanvas(this.socks[n],w,it.c,true));this.work()}})}
+  stop(){this.dead=true;clearTimeout(this.t);this.jobs.clear();this.ro.disconnect()}
 }
 
 /* ───────── 학생 ───────── */
@@ -301,7 +305,8 @@ function enter(){
   S.view='enter';let c=+(store.get('class')||0),num=0,un=null,taken={};const err=el('p',{class:'err',role:'alert'}),nums=el('div',{class:'nums'}),nb=el('div',{hidden:true},el('span',{class:'lab'},'번호'),nums);
   const name=el('input',{type:'text',maxLength:10,placeholder:'이름을 입력하세요',autocomplete:'off','aria-label':'이름'});
   const id=n=>`${CFG.grade}${c}${String(n).padStart(2,'0')}`;
-  const draw=()=>{nums.replaceChildren(...Array.from({length:CFG.seats},(_,i)=>{const n=i+1,s=taken[id(n)],mine=s?.uid===db.uid;return el('button',{class:n===num?'on':'',disabled:!!s?.uid&&!mine,onclick:()=>{num=n;if(s?.name&&!name.value)name.value=s.name;draw()}},n)}))};
+  const nbtn=Array.from({length:CFG.seats},(_,i)=>el('button',{onclick:()=>{num=i+1;const t=taken[id(num)];if(t?.name&&!name.value)name.value=t.name;draw()}},i+1));nums.append(...nbtn);
+  const draw=()=>nbtn.forEach((q,i)=>{const t=taken[id(i+1)],dis=!!t?.uid&&t.uid!==db.uid;if(q.disabled!==dis)q.disabled=dis;q.classList.toggle('on',i+1===num)});
   const cls=el('div',{class:'classes'});const pickC=k=>{c=k;num=0;[...cls.children].forEach((b,i)=>b.classList.toggle('on',CFG.classes[i]===k));nb.hidden=false;un?.();un=db.on('students/'+k,v=>{taken=v||{};draw()},()=>err.textContent='아직 준비 중입니다. 선생님께 말씀드리세요. (Firebase 규칙 확인)')};
   CFG.classes.forEach(k=>cls.append(el('button',{onclick:()=>pickC(k)},`${CFG.grade}학년 ${k}반`)));
   const go=el('button',{class:'btn',style:'width:100%;margin-top:14px',onclick:async()=>{const v=name.value.trim();if(!c)return err.textContent='반을 고르세요.';if(!num)return err.textContent='번호를 고르세요.';if(!v)return err.textContent='이름을 입력하세요.';
@@ -312,9 +317,9 @@ function enter(){
 function resume(m,name){screen(el('main',{class:'center'},el('div',{class:'card',style:'text-align:center;max-width:440px'},el('h1',{},name),el('p',{},m.n+' 학생이 맞습니까?'),el('button',{class:'btn',style:'width:100%',onclick:()=>start(m)},'네, 이어서 하기'),
   twice(el('button',{class:'btn plain',style:'width:100%;margin-top:10px'},'다른 학생입니다'),'한 번 더 누르면 새로 시작합니다',async()=>{['me','class','draft-sock','draft-gift'].forEach(k=>store.set(k,null));try{await db.fresh()}catch{return toast('연결되지 않았습니다. 다시 눌러 주세요.')}enter()}))))}
 
-function start(m){S.me=m;subs.forEach(f=>f());subs=[];const{c,n}=m;let got=0;const ready=()=>{if(++got===3)S.socks[n]?wall():sockRoom()};
+function start(m){S.me=m;subs.forEach(f=>f());subs=[];S.allSocks=false;S.socks={};const{c,n}=m;let got=0;const ready=()=>{if(++got===3)S.socks[n]?wall():sockRoom()};
   const once=f=>{let d=0;return v=>{f(v||{});if(!d){d=1;ready()}else refresh()}};let giftOff=null;S.view='load';screen(el('main',{class:'center'},el('div',{class:'card',style:'text-align:center'},'벽난로 방을 준비하고 있습니다.')));
-  subs.push(db.on(`students/${c}`,once(v=>{S.students=v;if(got>=3&&!T.on&&v[n]?.uid!==db.uid)kick()})),db.on(`socks/${c}`,once(v=>{S.socks=v})),
+  subs.push(db.on(`students/${c}`,once(v=>{S.students=v;if(got>=3&&!T.on&&v[n]?.uid!==db.uid)kick()})),db.on(`socks/${c}/${n}`,once(v=>{if(!S.allSocks)S.socks=v.at?{[n]:v}:{}})),
    db.on(`meta/${c}`,once(v=>{const was=S.phase;S.phase=v.phase||'sock';S.ends=v.ends||0;phase(was)})),
    db.on(`sent/${c}/${n}`,v=>{S.sent=v||{};refresh()}),db.on(`assign/${c}/${n}`,v=>{S.assign=v;refresh()}),()=>giftOff?.());
   /* 털기 단계가 열려야 내 선물을 읽을 권한이 생긴다 */
@@ -327,14 +332,14 @@ let refreshFn=null;const refresh=()=>refreshFn?.();
 async function sockRoom(){S.view='sock';status('sock');const{c,n}=S.me,old=S.socks[n],s={...SOCK0,...old};delete s.paint;
   const view=el('canvas',{width:SW*R,height:SH*R,'aria-label':'양말 그림판'});const x=view.getContext('2d');
   const p=new Painter({w:SW*R,h:SH*R,view,sock:true,render:l=>compose(x,SW*R,s,l)});p.color='#ffffff';
-  const opt=(k)=>v=>{s[k]=v;p.dirty=true;p.draw()};const hang=el('button',{class:'btn',onclick:async()=>{hang.disabled=true;hang.textContent='거는 중';try{const o={...s,paint:p.out(SW,SH),at:db.now()};await save({[`socks/${c}/${n}`]:o});store.set('draft-sock',null);S.socks[n]=o;status('');wall()}catch{toast('연결되지 않았습니다. 그림은 그대로 있으니 다시 눌러 주세요.');hang.disabled=false;hang.textContent='벽에 걸기'}}},'벽에 걸기');
+  let stopD;const opt=(k)=>v=>{s[k]=v;p.dirty=true;p.draw()};const hang=el('button',{class:'btn',onclick:async()=>{hang.disabled=true;hang.textContent='거는 중';try{const o={...s,paint:p.out(SW,SH),at:db.now()};await save({[`socks/${c}/${n}`]:o});stopD?.();store.set('draft-sock',null);S.socks[n]=o;status('');wall()}catch{toast('연결되지 않았습니다. 그림은 그대로 있으니 다시 눌러 주세요.');hang.disabled=false;hang.textContent='벽에 걸기'}}},'벽에 걸기');
   screen(top('내 양말 꾸미기','색과 재질을 고르고, 양말 위에 자유롭게 그리세요.',timerEl()),el('main',{class:'studio'},el('div',{class:'easel'},view),el('aside',{class:'tools'},
     el('div',{},el('h2',{},'양말'),el('div',{class:'row',style:'flex-wrap:nowrap;gap:12px'},Object.assign(swatches(BASES,s.base,opt('base')),{style:'grid-template-columns:repeat(6,1fr);width:150px;flex:none'}),Object.assign(segs([['knit','니트'],['velvet','벨벳']],s.tex,opt('tex')),{style:'flex:1'}))),
     el('div',{},el('h2',{},'윗단'),el('div',{class:'row',style:'flex-wrap:nowrap'},Object.assign(segs([['fur','털'],['rib','골지']],s.cuff,opt('cuff')),{style:'flex:1'}),Object.assign(segs([['cream','크림'],['red','빨강'],['pine','초록']],s.cuffC,opt('cuffC')),{style:'flex:1.5'}))),
     drawTools(p,true),hang)));activeP=p;
-  const d=store.get('draft-sock');await p.load(d||old?.paint);p.changed=()=>store.set('draft-sock',p.out(SW,SH))}
+  const d=store.get('draft-sock');await p.load(d||old?.paint);stopD=drafts(p,SW,SH,u=>store.set('draft-sock',u))}
 
-function wall(){S.view='wall';const{c,n}=S.me,btn=el('button',{class:'btn'}),sub=el('button',{class:'btn plain'}),h=el('h1'),p=el('p'),box=el('main',{class:'wall'});
+function wall(){S.view='wall';const{c,n}=S.me;if(!S.allSocks){S.allSocks=true;subs.push(db.on(`socks/${c}`,v=>{S.socks=v||{};refresh()}))}const btn=el('button',{class:'btn'}),sub=el('button',{class:'btn plain'}),h=el('h1'),p=el('p'),box=el('main',{class:'wall'});
   screen(el('header',{class:'top'},el('div',{},h,p),el('div',{class:'sp'}),sub,btn,timerEl()),box);
   const first=()=>S.phase==='gift'&&S.assign&&S.students[S.assign]&&!Object.keys(S.sent).length?String(S.assign):null;
   const w=new Wall(box,{click:k=>{if(k===n)return S.phase==='open'?shake():toast('내 양말입니다. 선물은 마지막에 확인합니다.');if(S.phase==='sock')return toast(`${nm(k)}의 양말입니다. 선물 시간은 곧 시작됩니다.`);if(S.phase!=='gift')return toast(`${nm(k)}의 양말입니다.`);const f=first();if(f&&k!==f)return toast(`첫 선물은 ${nm(f)}에게 먼저 보내세요.`);giftRoom(k)},
@@ -347,16 +352,16 @@ function wall(){S.view='wall';const{c,n}=S.me,btn=el('button',{class:'btn'}),sub
     if(S.phase==='open'){h.textContent='양말을 확인할 시간입니다';p.textContent='내 양말을 털어 선물을 꺼내세요.';btn.hidden=false;btn.textContent='내 양말 털기';btn.onclick=shake}
     w.set(S.students,S.socks)};refreshFn()}
 
-function giftRoom(to){S.view='draw';status('draw');const N=720,view=el('canvas',{class:'paper',width:N,height:N,'aria-label':'선물 그림판'}),x=view.getContext('2d');let wrap=Math.random()*WRAPS.length|0;
+function giftRoom(to){S.view='draw';status('draw');const N=720,view=el('canvas',{class:'paper',width:N,height:N,'aria-label':'선물 그림판'}),x=view.getContext('2d');let stopD,wrap=Math.random()*WRAPS.length|0;
   const p=new Painter({w:N,h:N,view,render:l=>{x.fillStyle='#fff';x.fillRect(0,0,N,N);x.drawImage(l,0,0)}});p.color='#1f1a18';
   const wr=el('div',{class:'wraps'},WRAPS.map((_,i)=>{const b=el('button',{'aria-label':'포장지 '+(i+1),onclick:()=>{wrap=i;[...wr.children].forEach((q,j)=>q.setAttribute('aria-pressed',j===i))}},el('img',{src:giftArt(i),alt:''}));b.setAttribute('aria-pressed',i===wrap);return b}));
   const send=el('button',{class:'btn',onclick:async()=>{if(p.empty())return toast('그림을 그린 뒤에 넣을 수 있습니다.');send.disabled=true;send.textContent='포장하는 중';const{c,n}=S.me,id=uidKey(),at=db.now();
-    try{await save({[`gifts/${c}/${to}/${id}`]:{from:n,name:nm(n),img:p.out(512,512,'#ffffff'),wrap,at},[`sent/${c}/${n}/${id}`]:{to,at}});store.set('draft-gift',null);status('');drop(to,wrap)}
+    try{await save({[`gifts/${c}/${to}/${id}`]:{from:n,name:nm(n),img:p.out(512,512,'#ffffff'),wrap,at},[`sent/${c}/${n}/${id}`]:{to,at}});stopD?.();store.set('draft-gift',null);status('');drop(to,wrap)}
     catch{toast(S.phase==='open'?'선물 시간이 끝났습니다.':'연결되지 않았습니다. 그림은 그대로 있으니 다시 눌러 주세요.');send.disabled=false;send.textContent='양말에 넣기'}}},'양말에 넣기');
-  const back=el('button',{class:'btn plain'},'벽으로 돌아가기');const leave=()=>{status('');store.set('draft-gift',null);wall()};twice(back,'그림이 사라집니다. 한 번 더',leave);const w=back.onclick;back.onclick=()=>p.empty()?leave():w();
+  const back=el('button',{class:'btn plain'},'벽으로 돌아가기');const leave=()=>{stopD?.();status('');store.set('draft-gift',null);wall()};twice(back,'그림이 사라집니다. 한 번 더',leave);const w=back.onclick;back.onclick=()=>p.empty()?leave():w();
   screen(top(`${nm(to)}에게 줄 선물`,'주고 싶은 것을 그림으로 그리세요.',back,timerEl()),el('main',{class:'studio'},el('div',{class:'easel'},view),el('aside',{class:'tools'},drawTools(p,false),el('div',{},el('h2',{},'포장지'),wr),send)));activeP=p;
   try{const d=JSON.parse(store.get('draft-gift')||'null');if(d?.to===to&&d.n===S.me.n)p.load(d.img)}catch{}
-  p.changed=()=>store.set('draft-gift',JSON.stringify({to,n:S.me.n,img:p.out(512,512)}))}
+  stopD=drafts(p,512,512,u=>store.set('draft-gift',JSON.stringify({to,n:S.me.n,img:u})))}
 
 async function drop(to,wrap){S.view='drop';const rm=el('canvas',{class:'room'}),st=el('main',{class:'stage'},rm);screen(st);const{w,h}=room(rm),sw=Math.min(h*.60*SW/SH,w*.5),sx=w*.34-sw/2,sy=62;
   const g=el('div',{class:'gift',style:`width:${sw*.38}px;left:${sx+sw*.31}px;top:${sy+sw*.12}px`},el('img',{src:giftArt(wrap),alt:''})),s=await sockCanvas(S.socks[to],sw|0);s.className='sock';s.style.left=sx+'px';s.style.top=sy+'px';s.style.transformOrigin='33% 1%';s.style.cursor='default';
@@ -396,6 +401,7 @@ async function collage(){const l=Object.values(S.gifts||{}),cols=Math.min(4,Math
   c.toBlob(b=>{const a=el('a',{href:URL.createObjectURL(b),download:'양말 속 선물.png'});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)});toast('그림을 저장했습니다.')}
 
 /* ───────── 선생님 ───────── */
+let holding=false;addEventListener('pointerdown',()=>holding=true,true);for(const k of['pointerup','pointercancel'])addEventListener(k,()=>setTimeout(()=>holding=false,60),true);
 const T={on:false,c:CFG.classes[0],d:{},ends:0};
 /* 첫 선물 짝: 모두를 한 바퀴로 이어 전원이 하나씩 받게 한다 */
 function assignFirst(d){const ns=Object.keys(d.students||{}),as={...(d.assign||{})},up={};if(ns.length<2)return up;
@@ -413,7 +419,7 @@ function desk(){const c=T.c;T.d={};const run=m=>save(m).catch(()=>toast('저장�
   const add=m=>run({[`meta/${c}/ends`]:Math.max(db.now(),T.ends||0)+m*6e4});
   screen(top('선생님 화면','',cls,el('button',{class:'btn plain',onclick:board},'벽 크게 보기'),el('button',{class:'btn plain small',onclick:()=>add(1)},'+1분'),timerEl(),DEMO&&el('button',{class:'btn plain small',onclick:()=>{T.on=false;S.me?start(S.me):enter()}},'학생 화면')),
    el('main',{class:'teach'},steps,info,el('h2',{},'학생'),table,gh,gal,el('h2',{},'정리'),twice(el('button',{class:'btn plain'},`${c}반 자료 모두 지우기`),'정말 지울까요? 되돌릴 수 없어요',()=>run(Object.fromEntries(['meta','students','socks','status','assign','sent','gifts'].map(k=>[`${k}/${c}`,null])).valueOf()).then(()=>toast(`${c}반 자료를 지웠어요.`)))));
-  let q=0,busy=false;const paint=()=>{if(q)return;q=setTimeout(()=>{q=0;show()},120)};
+  let q=0,busy=false;const paint=()=>{if(q)return;q=setTimeout(()=>{q=0;holding?paint():show()},300)};const rows=new Map;
   /* 거절되면 로그인 정보를 새로 받아 두 번 더 시도하고, 그래도 안 되면 어디서 막혔는지 알려 준다 */
   const KEYS=['meta','students','socks','status','assign','sent','gifts'],denied=new Set;let live=true;later(()=>live=false);
   const watch=(k,n)=>{if(!live)return;later(db.on(`${k}/${c}`,v=>{T.d[k]=v||{};if(k==='meta')T.ends=v?.ends||0;paint()},async()=>{if(n<2){try{await db.renew?.()}catch{}if(!live)return;if(db.auth&&!db.auth.currentUser){live=false;return teacher('로그인이 풀렸어요. 비밀번호를 다시 넣어 주세요.')}return setTimeout(()=>watch(k,n+1),1200)}
@@ -428,10 +434,16 @@ function desk(){const c=T.c;T.d={};const run=m=>save(m).catch(()=>toast('저장�
     if(!steps.contains(document.activeElement)||steps.dataset.k!==ph+zero.length+drawing.length){steps.dataset.k=ph+zero.length+drawing.length;steps.replaceChildren(...PH.map(([k,t,s,m])=>{const b=el('button',{class:k===ph?'on':'',onclick:()=>go(k,m)},el('b',{},t),el('small',{},`${s} · ${m}분`));
       if(k==='open'&&ph!=='open'&&(zero.length||drawing.length)){let last=0;b.onclick=()=>{if(Date.now()-last<5000)return go(k,m);last=Date.now();b.querySelector('small').textContent=[drawing.length&&`그리는 중 ${drawing.length}명`,zero.length&&`선물 없는 학생 ${zero.length}명`].filter(Boolean).join(', ')+' — 그래도 열려면 한 번 더'}}return b}))}
     info.replaceChildren(...(ph!=='sock'&&zero.length&&(ph!=='gift'||zero.length<=ns.length/3)?[el('div',{class:'warn'},'아직 선물을 못 받은 학생: '+zero.map(n=>d.students[n].name).join(', '))]:[]));
-    table.replaceChildren(el('thead',{},el('tr',{},['학번','이름','양말','지금','보낸 선물','받은 선물','']. map(t=>el('th',{},t)))),el('tbody',{},ns.length?ns.map(n=>{const s=d.students[n];return el('tr',{},el('td',{},n),el('td',{},s.name),el('td',{},d.socks[n]?'걸었음':'아직'),el('td',{},{sock:'양말 그리는 중',draw:'선물 그리는 중'}[d.status[n]]||''),el('td',{},Object.keys(d.sent[n]||{}).length),el('td',{class:recv(n)||ph==='sock'?'':'zero'},recv(n)),
-      el('td',{},el('div',{class:'row'},el('button',{class:'btn plain small',onclick:()=>teacherGift(n,s.name)},'선물 그려 주기'),el('button',{class:'btn plain small',disabled:!s.uid,onclick:()=>run({[`students/${c}/${n}/uid`]:null}).then(()=>toast(`${s.name} 학생이 다른 기기에서 들어올 수 있어요.`))},s.uid?'다시 입장 허용':'입장 대기'),twice(el('button',{class:'btn plain small'},'빼기'),'한 번 더 눌러 빼기',()=>run(Object.fromEntries(['students','socks','status','assign','gifts','sent'].map(k=>[`${k}/${c}/${n}`,null])))))))}):el('tr',{},el('td',{colSpan:7},'아직 들어온 학생이 없어요.'))));
+    if(!table.tBodies.length)table.append(el('thead',{},el('tr',{},['학번','이름','양말','지금','보낸 선물','받은 선물',''].map(t=>el('th',{},t)))),el('tbody'));
+    const mk=n=>{const s=d.students[n],sent=Object.keys(d.sent[n]||{}).length,sig=JSON.stringify([s,!!d.socks[n],d.status[n],sent,recv(n),ph==='sock']),old=rows.get(n);if(old?.sig===sig)return old.e;
+      const cells=()=>[n,s.name,d.socks[n]?'걸었음':'아직',{sock:'양말 그리는 중',draw:'선물 그리는 중'}[d.status[n]]||'',sent,recv(n)];const base=JSON.stringify([s.name,s.uid]);
+      if(old&&old.base===base){cells().forEach((t,i)=>old.e.cells[i].textContent=t);old.e.cells[5].className=recv(n)||ph==='sock'?'':'zero';old.sig=sig;return old.e}
+      const e=el('tr',{},cells().map(t=>el('td',{},String(t))),el('td',{},el('div',{class:'row'},el('button',{class:'btn plain small',onclick:()=>teacherGift(n,s.name)},'선물 그려 주기'),el('button',{class:'btn plain small',disabled:!s.uid,onclick:()=>run({[`students/${c}/${n}/uid`]:null}).then(()=>toast(`${s.name} 학생이 다른 기기에서 들어올 수 있어요.`))},s.uid?'다시 입장 허용':'입장 대기'),twice(el('button',{class:'btn plain small'},'빼기'),'한 번 더 눌러 빼기',()=>run(Object.fromEntries(['students','socks','status','assign','gifts','sent'].map(k=>[`${k}/${c}/${n}`,null])))))));
+      e.cells[5].className=recv(n)||ph==='sock'?'':'zero';rows.set(n,{e,sig,base});return e};
+    for(const k of rows.keys())if(!ns.includes(k))rows.delete(k);
+    const want=ns.length?ns.map(mk):[el('tr',{},el('td',{colSpan:7},'아직 들어온 학생이 없어요.'))],tb=table.tBodies[0];if(want.length!==tb.rows.length||want.some((e,i)=>e!==tb.rows[i]))tb.replaceChildren(...want);
     const gs=ns.flatMap(n=>Object.entries(d.gifts[n]||{}).map(([i,g])=>({n,i,g}))).sort((a,b)=>b.g.at-a.g.at);gh.textContent=`선물 그림 ${gs.length}개`;
-    const have=new Map([...gal.children].map(e=>[e.dataset.i,e]));gal.replaceChildren(...gs.map(({n,i,g})=>have.get(i)||(()=>{const e=el('div',{},el('img',{src:g.img,alt:'',onclick:()=>{const v=el('div',{class:'veil',onclick:()=>v.remove()},el('div',{class:'photo'},el('img',{src:g.img,alt:''}),el('p',{},`${g.name} → ${d.students[n]?.name}`)));document.body.append(v)}}),el('p',{style:'margin:5px 0'},`${g.name} → ${d.students[n]?.name}`),twice(el('button',{class:'btn plain small'},'지우기'),'한 번 더 눌러 지우기',()=>run({[`gifts/${c}/${n}/${i}`]:null})));e.dataset.i=i;return e})()))}
+    const have=new Map([...gal.children].map(e=>[e.dataset.i,e]));const gw=gs.map(({n,i,g})=>have.get(i)||(()=>{const e=el('div',{},el('img',{src:g.img,alt:'',onclick:()=>{const v=el('div',{class:'veil',onclick:()=>v.remove()},el('div',{class:'photo'},el('img',{src:g.img,alt:''}),el('p',{},`${g.name} → ${d.students[n]?.name}`)));document.body.append(v)}}),el('p',{style:'margin:5px 0'},`${g.name} → ${d.students[n]?.name}`),twice(el('button',{class:'btn plain small'},'지우기'),'한 번 더 눌러 지우기',()=>run({[`gifts/${c}/${n}/${i}`]:null})));e.dataset.i=i;return e})());if(gw.length!==gal.children.length||gw.some((e,i)=>e!==gal.children[i]))gal.replaceChildren(...gw)}
 }
 function teacherGift(to,name){const N=720,view=el('canvas',{class:'paper',width:N,height:N}),x=view.getContext('2d'),p=new Painter({w:N,h:N,view,render:l=>{x.fillStyle='#fff';x.fillRect(0,0,N,N);x.drawImage(l,0,0)}});
   const b=el('button',{class:'btn',onclick:async()=>{if(p.empty())return toast('그림을 먼저 그려 주세요.');b.disabled=true;try{await save({[`gifts/${T.c}/${to}/${uidKey()}`]:{from:'T',name:'선생님',img:p.out(512,512,'#ffffff'),wrap:Math.random()*6|0,at:db.now()}});toast('선물을 넣었어요.');desk()}catch{toast('저장되지 않았어요. 다시 눌러 주세요.');b.disabled=false}}},'양말에 넣기');
@@ -463,6 +475,7 @@ function demoBar(){const c=CFG.classes[0],b=el('div',{id:'demo'},'체험 모드(
 
 /* ───────── 시작 ───────── */
 {const f=el('link',{rel:'stylesheet',href:'https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@700&family=Gowun+Dodum&display=swap',media:'print'});f.onload=()=>f.media='all';document.head.append(f)}
+{const todo=[()=>texture('knit'),()=>shade(),...['fur','rib'].flatMap(t=>Object.keys(CUFFC).map(k=>()=>cuffArt(t,k))),()=>texture('velvet')],idle=window.requestIdleCallback||(f=>setTimeout(f,60));const step=()=>{const f=todo.shift();if(f){f();setTimeout(()=>idle(step),40)}};setTimeout(()=>idle(step),700)}
 paintBg();let rs;addEventListener('resize',()=>{clearTimeout(rs);rs=setTimeout(()=>{paintBg();if(S.view==='shake'&&!T.on)shake()},200)});
 const isT=new URLSearchParams(location.search).has('teacher');
 (async()=>{try{if(DEMO){db=new LocalDB;await demoSeed();demoBar();return isT?teacher():enter()}
